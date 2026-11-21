@@ -13,6 +13,7 @@ use serde::Deserialize;
 pub struct LibraryQuery {
     pub media_type: Option<String>,
     pub source: Option<String>,
+    pub q: Option<String>,
     #[serde(default = "default_limit")]
     pub limit: i64,
     #[serde(default)]
@@ -30,6 +31,7 @@ fn default_limit() -> i64 {
     params(
         ("media_type" = Option<String>, Query, description = "movie | tv"),
         ("source" = Option<String>, Query, description = "plex | jellyfin"),
+        ("q" = Option<String>, Query, description = "title keyword"),
         ("limit" = Option<i64>, Query, description = "page size"),
         ("offset" = Option<i64>, Query, description = "offset")
     ),
@@ -45,6 +47,7 @@ pub async fn list_items(
             &state,
             q.media_type.as_deref().filter(|s| !s.is_empty()),
             q.source.as_deref().filter(|s| !s.is_empty()),
+            q.q.as_deref(),
             q.limit,
             q.offset,
         )

@@ -3,6 +3,29 @@
   gap: 1.25rem;
 }
 
+.search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  align-items: center;
+}
+
+.search input {
+  flex: 1;
+  min-width: 180px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 0.75rem 1rem;
+  outline: none;
+}
+
+.search input:focus {
+  border-color: rgba(232, 93, 76, 0.55);
+  box-shadow: 0 0 0 3px rgba(232, 93, 76, 0.15);
+}
+
 .toolbar {
   display: flex;
   flex-wrap: wrap;

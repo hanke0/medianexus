@@ -48,9 +48,11 @@ pub async fn list(
     state: &AppState,
     media_type: Option<&str>,
     source: Option<&str>,
+    query: Option<&str>,
     limit: i64,
     offset: i64,
 ) -> AppResult<LibraryPage> {
+    let needle = query.map(|q| q.trim().to_lowercase()).filter(|q| !q.is_empty());
     let rows = sqlx::query_as::<_, Row>(
         r#"SELECT id, source, media_type, title, year, tmdb_id, imdb_id, poster_path, web_url
            FROM library_items
@@ -63,6 +65,8 @@ pub async fn list(
     .await?;
 
     let mut entries: Vec<LibraryEntry> = Vec::new();
+    // Matched against every copy's title, so a search for the Plex title still finds the Jellyfin copy.
+    let mut matched: Vec<bool> = Vec::new();
     let mut by_key: HashMap<String, usize> = HashMap::new();
     for row in rows {
         let keys: Vec<String> = [
@@ -88,6 +92,7 @@ pub async fn list(
                     poster_url: None,
                     sources: Vec::new(),
                 });
+                matched.push(false);
                 entries.len() - 1
             }
         };
@@ -95,6 +100,9 @@ pub async fn list(
             by_key.entry(k).or_insert(idx);
         }
 
+        if let Some(needle) = &needle {
+            matched[idx] |= row.title.to_lowercase().contains(needle.as_str());
+        }
         let entry = &mut entries[idx];
         entry.tmdb_id = entry.tmdb_id.or(row.tmdb_id);
         entry.imdb_id = entry.imdb_id.take().or(row.imdb_id);
@@ -107,6 +115,14 @@ pub async fn list(
                 web_url: row.web_url,
             });
         }
+    }
+
+    if needle.is_some() {
+        entries = entries
+            .into_iter()
+            .zip(matched)
+            .filter_map(|(entry, hit)| hit.then_some(entry))
+            .collect();
     }
 
     let total = entries.len() as i64;

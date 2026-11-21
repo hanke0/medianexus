@@ -318,12 +318,14 @@ export const endpoints = {
   libraryItems: (params?: {
     media_type?: string;
     source?: string;
+    q?: string;
     limit?: number;
     offset?: number;
   }) => {
     const q = new URLSearchParams();
     if (params?.media_type) q.set("media_type", params.media_type);
     if (params?.source) q.set("source", params.source);
+    if (params?.q) q.set("q", params.q);
     if (params?.limit != null) q.set("limit", String(params.limit));
     if (params?.offset != null) q.set("offset", String(params.offset));
     const qs = q.toString();

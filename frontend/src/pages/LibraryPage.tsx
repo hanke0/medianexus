@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { endpoints, type LibraryEntry } from "@/lib/api";
 import styles from "./LibraryPage.module.css";
@@ -13,6 +13,8 @@ export function LibraryPage() {
   const mediaType = params.get("type") ?? "all";
   const source = params.get("source") ?? "all";
   const page = Math.max(1, Number(params.get("page")) || 1);
+  const queryText = params.get("q") ?? "";
+  const [searchInput, setSearchInput] = useState(queryText);
 
   const updateParams = (changes: Record<string, string | null>) => {
     setParams(
@@ -29,11 +31,12 @@ export function LibraryPage() {
   };
 
   const query = useQuery({
-    queryKey: ["library-items", mediaType, source, page],
+    queryKey: ["library-items", mediaType, source, queryText, page],
     queryFn: () =>
       endpoints.libraryItems({
         media_type: mediaType === "all" ? undefined : mediaType,
         source: source === "all" ? undefined : source,
+        q: queryText.trim() || undefined,
         limit: PAGE_SIZE,
         offset: (page - 1) * PAGE_SIZE,
       }),
@@ -43,8 +46,35 @@ export function LibraryPage() {
   const total = query.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
+  const submitSearch = (e: FormEvent) => {
+    e.preventDefault();
+    updateParams({ q: searchInput.trim(), page: null });
+  };
+
+  const clearSearch = () => {
+    setSearchInput("");
+    updateParams({ q: null, page: null });
+  };
+
   return (
     <div className={styles.page}>
+      <form className={styles.search} onSubmit={submitSearch}>
+        <input
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
+          placeholder="搜索影视库…"
+          aria-label="搜索影视库"
+        />
+        <button type="submit" className="btn">
+          搜索
+        </button>
+        {queryText && (
+          <button type="button" className="btn ghost" onClick={clearSearch}>
+            清除
+          </button>
+        )}
+      </form>
+
       <div className={styles.toolbar}>
         <div className={styles.tabs}>
           {(["all", "movie", "tv"] as const).map((v) => (
@@ -78,7 +108,9 @@ export function LibraryPage() {
         <p className={styles.error}>{(query.error as Error).message || "加载失败"}</p>
       )}
       {!query.isLoading && !query.isError && items.length === 0 && (
-        <p className="notice">暂无数据，请先在「维护」里运行「同步影视库目录」。</p>
+        <p className="notice">
+          {queryText ? "没有找到相关结果" : "暂无数据，请先在「维护」里运行「同步影视库目录」。"}
+        </p>
       )}
 
       <div className={styles.grid}>
