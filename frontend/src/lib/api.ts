@@ -269,9 +269,14 @@ export const endpoints = {
     api<MediaItem[]>(
       `/media/${mediaType === "movie" ? "movies" : "tv"}?page=${page}&catalog=${encodeURIComponent(catalog)}`,
     ),
-  searchMedia: (q: string, page = 1, media_type: "movie" | "tv" | "all" = "all") =>
+  searchMedia: (
+    q: string,
+    page = 1,
+    media_type: "movie" | "tv" | "all" = "all",
+    by: "title" | "person" = "title",
+  ) =>
     api<MediaItem[]>(
-      `/media/search?q=${encodeURIComponent(q)}&page=${page}&media_type=${media_type}`,
+      `/media/search?q=${encodeURIComponent(q)}&page=${page}&media_type=${media_type}&by=${by}`,
     ),
   mediaDetail: (media_type: string, tmdb_id: number) =>
     api<MediaItem>(`/media/${media_type}/${tmdb_id}`),

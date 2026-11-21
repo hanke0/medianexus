@@ -22,6 +22,7 @@ export function BrowsePage() {
   const catalog = params.get("list") ?? "tmdb:popular";
   const page = Math.max(1, Number(params.get("page")) || 1);
   const queryText = params.get("q") ?? "";
+  const searchBy = params.get("by") === "person" ? "person" : "title";
   const [searchInput, setSearchInput] = useState(queryText);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -56,11 +57,11 @@ export function BrowsePage() {
 
   const query = useQuery({
     queryKey: searching
-      ? ["media-search", searchType, queryText, page]
+      ? ["media-search", searchType, searchBy, queryText, page]
       : ["media", searchType, activeCatalog, page],
     queryFn: () =>
       searching
-        ? endpoints.searchMedia(queryText.trim(), page, searchType)
+        ? endpoints.searchMedia(queryText.trim(), page, searchType, searchBy)
         : endpoints.browse(searchType, page, activeCatalog),
   });
 
@@ -97,12 +98,33 @@ export function BrowsePage() {
   return (
     <div className={styles.page}>
       <form className={styles.search} onSubmit={submitSearch}>
-        <input
-          value={searchInput}
-          onChange={(e) => setSearchInput(e.target.value)}
-          placeholder={tab === "movies" ? "搜索电影…" : "搜索电视剧…"}
-          aria-label="搜索影视"
-        />
+        <div className={styles.field}>
+          <Select
+            inline
+            aria-label="搜索方式"
+            value={searchBy}
+            options={[
+              { value: "title", label: "片名" },
+              { value: "person", label: "人名" },
+            ]}
+            onChange={(value) =>
+              updateParams({ by: value === "person" ? value : null, page: null })
+            }
+          />
+          <span className={styles.divider} aria-hidden />
+          <input
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder={
+              searchBy === "person"
+                ? "搜索演员或导演…"
+                : tab === "movies"
+                  ? "搜索电影…"
+                  : "搜索电视剧…"
+            }
+            aria-label="搜索影视"
+          />
+        </div>
         <button type="submit" className="btn">
           搜索
         </button>
@@ -149,7 +171,8 @@ export function BrowsePage() {
 
       {searching && (
         <p className="notice">
-          搜索「{queryText}」· {tab === "movies" ? "电影" : "电视剧"}
+          {searchBy === "person" ? "人名" : "片名"}搜索「{queryText}」·{" "}
+          {tab === "movies" ? "电影" : "电视剧"}
         </p>
       )}
 

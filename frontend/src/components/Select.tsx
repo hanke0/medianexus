@@ -11,6 +11,8 @@ type Props = {
   options: SelectOption[];
   onChange: (value: string) => void;
   disabled?: boolean;
+  /** Borderless, auto-width trigger for embedding inside another field. */
+  inline?: boolean;
   "aria-label"?: string;
 };
 
@@ -19,6 +21,7 @@ export function Select({
   options,
   onChange,
   disabled,
+  inline,
   "aria-label": ariaLabel,
 }: Props) {
   const [open, setOpen] = useState(false);
@@ -45,7 +48,7 @@ export function Select({
   }, [open]);
 
   return (
-    <div className={styles.root} ref={rootRef}>
+    <div className={`${styles.root} ${inline ? styles.inline : ""}`} ref={rootRef}>
       <button
         type="button"
         className={`${styles.trigger} ${open ? styles.open : ""}`}

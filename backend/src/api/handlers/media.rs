@@ -42,6 +42,9 @@ pub struct SearchQuery {
     pub page: u32,
     #[serde(default = "default_search_type")]
     pub media_type: String,
+    /// `title` (default) or `person`.
+    #[serde(default)]
+    pub by: Option<String>,
 }
 
 fn default_search_type() -> String {
@@ -55,7 +58,8 @@ fn default_search_type() -> String {
     params(
         ("q" = String, Query, description = "Search keyword"),
         ("page" = Option<u32>, Query, description = "Page number"),
-        ("media_type" = Option<String>, Query, description = "movie | tv | all")
+        ("media_type" = Option<String>, Query, description = "movie | tv | all"),
+        ("by" = Option<String>, Query, description = "title (default) | person — person matches actor/director names")
     ),
     responses((status = 200, body = [MediaItem])),
     security(("bearer_auth" = []))
@@ -71,12 +75,16 @@ pub async fn search_media(
         ));
     }
     let page = q.page.max(1);
-    let items = state
-        .clients()
-        .await
-        .tmdb
-        .search(keyword, &q.media_type, page)
-        .await?;
+    let tmdb = state.clients().await.tmdb;
+    let items = match q.by.as_deref().unwrap_or("title") {
+        "title" => tmdb.search(keyword, &q.media_type, page).await?,
+        "person" => tmdb.search_by_person(keyword, &q.media_type, page).await?,
+        _ => {
+            return Err(crate::error::AppError::BadRequest(
+                "by must be title or person".into(),
+            ))
+        }
+    };
     Ok(Json(items))
 }
 

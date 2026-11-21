@@ -34,6 +34,32 @@
   cursor: not-allowed;
 }
 
+.inline {
+  width: auto;
+}
+
+.inline .trigger,
+.inline .trigger:focus-visible,
+.inline .trigger.open {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 999px;
+  padding: 0.45rem 0.6rem 0.45rem 0.9rem;
+  font-weight: 600;
+}
+
+.inline .trigger:hover:not(:disabled) {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.inline .menu {
+  right: auto;
+  min-width: 100%;
+  white-space: nowrap;
+}
+
 .chevron {
   color: var(--muted);
   font-size: 0.85rem;

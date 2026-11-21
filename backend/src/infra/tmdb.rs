@@ -154,6 +154,29 @@ struct TmdbEpisodeRaw {
 }
 
 #[derive(Debug, Deserialize)]
+struct TmdbPersonHit {
+    id: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
+struct TmdbPersonCredits<T> {
+    #[serde(default)]
+    cast: Vec<T>,
+    #[serde(default)]
+    crew: Vec<TmdbCrewCredit<T>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbCrewCredit<T> {
+    #[serde(flatten)]
+    item: T,
+    job: Option<String>,
+}
+
+const PERSON_PAGE_SIZE: usize = 20;
+
+#[derive(Debug, Deserialize)]
 struct ExternalIds {
     imdb_id: Option<String>,
 }
@@ -640,6 +663,89 @@ impl TmdbClient {
         }
     }
 
+    /// Works of the best-matching person (as actor, director, or TV creator), most popular first.
+    pub async fn search_by_person(
+        &self,
+        name: &str,
+        media_type: &str,
+        page: u32,
+    ) -> AppResult<Vec<MediaItem>> {
+        self.ensure_key()?;
+        if !matches!(media_type, "movie" | "tv" | "all") {
+            return Err(AppError::BadRequest(
+                "media_type must be movie, tv, or all".into(),
+            ));
+        }
+        let hits: TmdbPaged<TmdbPersonHit> = self
+            .http
+            .get(format!("{TMDB_BASE}/search/person"))
+            .query(&[
+                ("api_key", self.api_key.as_str()),
+                ("language", self.lang()),
+                ("query", name),
+                ("include_adult", "false"),
+            ])
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let Some(person_id) = hits.results.first().map(|p| p.id) else {
+            return Ok(Vec::new());
+        };
+
+        let mut items = Vec::new();
+        if media_type != "tv" {
+            let credits: TmdbPersonCredits<TmdbMovie> =
+                self.person_credits(person_id, "movie_credits").await?;
+            let crew = credits
+                .crew
+                .into_iter()
+                .filter(|c| c.job.as_deref() == Some("Director"))
+                .map(|c| c.item);
+            items.extend(credits.cast.into_iter().chain(crew).map(movie_card));
+        }
+        if media_type != "movie" {
+            let credits: TmdbPersonCredits<TmdbTv> =
+                self.person_credits(person_id, "tv_credits").await?;
+            let crew = credits
+                .crew
+                .into_iter()
+                .filter(|c| matches!(c.job.as_deref(), Some("Director" | "Creator")))
+                .map(|c| c.item);
+            items.extend(credits.cast.into_iter().chain(crew).map(tv_card));
+        }
+
+        let mut seen = std::collections::HashSet::new();
+        items.retain(|item| seen.insert((item.media_type.clone(), item.tmdb_id)));
+        items.sort_by(|a, b| {
+            b.popularity
+                .partial_cmp(&a.popularity)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let start = (page.max(1) as usize - 1) * PERSON_PAGE_SIZE;
+        Ok(items.into_iter().skip(start).take(PERSON_PAGE_SIZE).collect())
+    }
+
+    async fn person_credits<T: serde::de::DeserializeOwned>(
+        &self,
+        person_id: i64,
+        kind: &str,
+    ) -> AppResult<TmdbPersonCredits<T>> {
+        Ok(self
+            .http
+            .get(format!("{TMDB_BASE}/person/{person_id}/{kind}"))
+            .query(&[
+                ("api_key", self.api_key.as_str()),
+                ("language", self.lang()),
+            ])
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
+    }
+
     pub async fn movie_details(&self, tmdb_id: i64) -> AppResult<MediaItem> {
         self.ensure_key()?;
         let url = format!("{TMDB_BASE}/movie/{tmdb_id}");
@@ -827,6 +933,44 @@ fn person(name: String, character: Option<String>, profile_path: Option<String>)
         profile_url: profile_path
             .filter(|p| !p.is_empty())
             .map(|p| format!("{TMDB_PROFILE_IMG}{p}")),
+    }
+}
+
+fn movie_card(m: TmdbMovie) -> MediaItem {
+    MediaItem {
+        media_type: "movie".into(),
+        tmdb_id: m.id,
+        title: m.title.unwrap_or_else(|| "Untitled".into()),
+        original_title: m.original_title,
+        year: year_from_date(m.release_date.as_deref()),
+        poster_url: poster_url(m.poster_path.as_deref()),
+        overview: m.overview,
+        imdb_id: None,
+        imdb_rating: None,
+        rt_rating: None,
+        popularity: m.popularity,
+        vote_average: m.vote_average,
+        seasons: Vec::new(),
+        credits: None,
+    }
+}
+
+fn tv_card(t: TmdbTv) -> MediaItem {
+    MediaItem {
+        media_type: "tv".into(),
+        tmdb_id: t.id,
+        title: t.name.unwrap_or_else(|| "Untitled".into()),
+        original_title: t.original_name,
+        year: year_from_date(t.first_air_date.as_deref()),
+        poster_url: poster_url(t.poster_path.as_deref()),
+        overview: t.overview,
+        imdb_id: None,
+        imdb_rating: None,
+        rt_rating: None,
+        popularity: t.popularity,
+        vote_average: t.vote_average,
+        seasons: Vec::new(),
+        credits: None,
     }
 }
 
