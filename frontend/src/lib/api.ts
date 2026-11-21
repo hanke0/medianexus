@@ -79,6 +79,19 @@ export type MediaItem = {
   popularity?: number | null;
   vote_average?: number | null;
   seasons?: TvSeason[];
+  /** Detail endpoint only. For TV, directors are the show's creators. */
+  credits?: Credits | null;
+};
+
+export type Credits = {
+  directors: Person[];
+  cast: Person[];
+};
+
+export type Person = {
+  name: string;
+  character?: string | null;
+  profile_url?: string | null;
 };
 
 export type TvSeason = {

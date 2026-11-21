@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { RatingBadges } from "@/components/RatingBadges";
 import { useToast } from "@/components/Toast";
-import { ApiError, endpoints, type Track, type TvSeason } from "@/lib/api";
+import { ApiError, endpoints, type Credits, type Track, type TvSeason } from "@/lib/api";
 import styles from "./MediaDetailPage.module.css";
 
 function seasonLabel(season: number, episode?: number | null) {
@@ -149,17 +149,8 @@ export function MediaDetailPage() {
                   ? "媒体库里已有这部剧，仍可以按季补缺失的内容"
                   : "媒体库中已存在，不会重新下载"}
               </strong>
-              <ul>
-                {libraryMatches.map((m, i) => (
-                  <li key={`${m.source}-${m.matched_by}-${i}`}>
-                    {m.source.toUpperCase()} · {m.title} · 匹配{" "}
-                    {m.matched_by.toUpperCase()}
-                    {m.external_id ? ` (${m.external_id})` : ""}
-                  </li>
-                ))}
-              </ul>
               {serverLinks.length > 0 && (
-                <div className={styles.actions}>
+                <div className={styles.libraryLinks}>
                   {serverLinks.map((m) => (
                     <a
                       key={m.source}
@@ -179,6 +170,10 @@ export function MediaDetailPage() {
           <p className={styles.overview}>
             {item.overview?.trim() || "暂无简介"}
           </p>
+
+          {item.credits && (
+            <MediaCredits credits={item.credits} directorLabel={mediaType === "tv" ? "主创" : "导演"} />
+          )}
 
           {mediaType === "movie" && (
             <div className={styles.actions}>
@@ -242,6 +237,33 @@ export function MediaDetailPage() {
         </div>
       </article>
     </div>
+  );
+}
+
+function MediaCredits({ credits, directorLabel }: { credits: Credits; directorLabel: string }) {
+  if (credits.directors.length === 0 && credits.cast.length === 0) return null;
+  return (
+    <section className={styles.credits}>
+      {credits.directors.length > 0 && (
+        <p className={styles.directors}>
+          <span className={styles.muted}>{directorLabel}</span>
+          {credits.directors.map((p) => p.name).join(" / ")}
+        </p>
+      )}
+      {credits.cast.length > 0 && (
+        <ul className={styles.cast}>
+          {credits.cast.map((p, i) => (
+            <li key={`${p.name}-${i}`} className={styles.person}>
+              <div className={styles.avatar}>
+                {p.profile_url ? <img src={p.profile_url} alt={p.name} loading="lazy" /> : p.name.slice(0, 1)}
+              </div>
+              <strong>{p.name}</strong>
+              {p.character && <span className={styles.muted}>{p.character}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

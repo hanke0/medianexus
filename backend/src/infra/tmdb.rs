@@ -4,6 +4,7 @@ use utoipa::ToSchema;
 
 const TMDB_BASE: &str = "https://api.themoviedb.org/3";
 const TMDB_IMG: &str = "https://image.tmdb.org/t/p/w500";
+const TMDB_PROFILE_IMG: &str = "https://image.tmdb.org/t/p/w185";
 
 #[derive(Clone)]
 pub struct TmdbClient {
@@ -33,6 +34,23 @@ pub struct MediaItem {
     /// TV seasons from the detail endpoint. Empty for movies and list results.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub seasons: Vec<TvSeason>,
+    /// Directors (movies) or creators (TV) and top-billed cast. Detail endpoint only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credits: Option<Credits>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Credits {
+    pub directors: Vec<Person>,
+    pub cast: Vec<Person>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct Person {
+    pub name: String,
+    /// Character played. Only set for cast.
+    pub character: Option<String>,
+    pub profile_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -66,6 +84,35 @@ struct TmdbMovie {
     overview: Option<String>,
     popularity: Option<f64>,
     vote_average: Option<f64>,
+    credits: Option<TmdbCredits>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbCredits {
+    #[serde(default)]
+    cast: Vec<TmdbCast>,
+    #[serde(default)]
+    crew: Vec<TmdbCrew>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbCast {
+    name: String,
+    character: Option<String>,
+    profile_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbCrew {
+    name: String,
+    job: Option<String>,
+    profile_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbCreator {
+    name: String,
+    profile_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -80,6 +127,9 @@ struct TmdbTv {
     vote_average: Option<f64>,
     #[serde(default)]
     seasons: Vec<TmdbSeason>,
+    credits: Option<TmdbCredits>,
+    #[serde(default)]
+    created_by: Vec<TmdbCreator>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -178,6 +228,7 @@ impl TmdbClient {
                 popularity: m.popularity,
                 vote_average: m.vote_average,
                 seasons: Vec::new(),
+                credits: None,
             })
             .collect())
     }
@@ -217,6 +268,7 @@ impl TmdbClient {
                 popularity: t.popularity,
                 vote_average: t.vote_average,
                 seasons: Vec::new(),
+                credits: None,
             })
             .collect())
     }
@@ -256,6 +308,7 @@ impl TmdbClient {
                 popularity: m.popularity,
                 vote_average: m.vote_average,
                 seasons: Vec::new(),
+                credits: None,
             })
             .collect())
     }
@@ -295,6 +348,7 @@ impl TmdbClient {
                 popularity: m.popularity,
                 vote_average: m.vote_average,
                 seasons: Vec::new(),
+                credits: None,
             })
             .collect())
     }
@@ -334,6 +388,7 @@ impl TmdbClient {
                 popularity: t.popularity,
                 vote_average: t.vote_average,
                 seasons: Vec::new(),
+                credits: None,
             })
             .collect())
     }
@@ -394,6 +449,7 @@ impl TmdbClient {
                     popularity: m.popularity,
                     vote_average: m.vote_average,
                     seasons: Vec::new(),
+                    credits: None,
                 })
             }
             "tv" => {
@@ -424,6 +480,7 @@ impl TmdbClient {
                     popularity: t.popularity,
                     vote_average: t.vote_average,
                     seasons: Vec::new(),
+                    credits: None,
                 })
             }
             _ => Err(AppError::BadRequest(
@@ -467,6 +524,7 @@ impl TmdbClient {
                 popularity: t.popularity,
                 vote_average: t.vote_average,
                 seasons: Vec::new(),
+                credits: None,
             })
             .collect())
     }
@@ -508,6 +566,7 @@ impl TmdbClient {
                 popularity: m.popularity,
                 vote_average: m.vote_average,
                 seasons: Vec::new(),
+                credits: None,
             })
             .collect())
     }
@@ -549,6 +608,7 @@ impl TmdbClient {
                 popularity: t.popularity,
                 vote_average: t.vote_average,
                 seasons: Vec::new(),
+                credits: None,
             })
             .collect())
     }
@@ -589,6 +649,7 @@ impl TmdbClient {
             .query(&[
                 ("api_key", self.api_key.as_str()),
                 ("language", self.lang()),
+                ("append_to_response", "credits"),
             ])
             .send()
             .await?
@@ -597,6 +658,15 @@ impl TmdbClient {
             .await?;
 
         let imdb = self.external_ids("movie", tmdb_id).await.ok().flatten();
+        let credits = m.credits.map(|c| {
+            let directors = c
+                .crew
+                .into_iter()
+                .filter(|p| p.job.as_deref() == Some("Director"))
+                .map(|p| person(p.name, None, p.profile_path))
+                .collect();
+            map_credits(directors, c.cast)
+        });
 
         Ok(MediaItem {
             media_type: "movie".into(),
@@ -612,6 +682,7 @@ impl TmdbClient {
             popularity: m.popularity,
             vote_average: m.vote_average,
             seasons: Vec::new(),
+            credits,
         })
     }
 
@@ -624,6 +695,7 @@ impl TmdbClient {
             .query(&[
                 ("api_key", self.api_key.as_str()),
                 ("language", self.lang()),
+                ("append_to_response", "credits"),
             ])
             .send()
             .await?
@@ -632,6 +704,16 @@ impl TmdbClient {
             .await?;
 
         let imdb = self.external_ids("tv", tmdb_id).await.ok().flatten();
+        // Show-level TV credits rarely list a director, so creators stand in for them.
+        let directors = t
+            .created_by
+            .into_iter()
+            .map(|p| person(p.name, None, p.profile_path))
+            .collect();
+        let credits = Some(map_credits(
+            directors,
+            t.credits.map(|c| c.cast).unwrap_or_default(),
+        ));
 
         Ok(MediaItem {
             media_type: "tv".into(),
@@ -647,6 +729,7 @@ impl TmdbClient {
             popularity: t.popularity,
             vote_average: t.vote_average,
             seasons: map_seasons(t.seasons),
+            credits,
         })
     }
 
@@ -722,6 +805,29 @@ fn map_seasons(seasons: Vec<TmdbSeason>) -> Vec<TvSeason> {
         .collect();
     out.sort_by_key(|s| s.season_number);
     out
+}
+
+const CAST_LIMIT: usize = 12;
+
+fn map_credits(directors: Vec<Person>, cast: Vec<TmdbCast>) -> Credits {
+    Credits {
+        directors,
+        cast: cast
+            .into_iter()
+            .take(CAST_LIMIT)
+            .map(|p| person(p.name, p.character, p.profile_path))
+            .collect(),
+    }
+}
+
+fn person(name: String, character: Option<String>, profile_path: Option<String>) -> Person {
+    Person {
+        name,
+        character: character.filter(|c| !c.trim().is_empty()),
+        profile_url: profile_path
+            .filter(|p| !p.is_empty())
+            .map(|p| format!("{TMDB_PROFILE_IMG}{p}")),
+    }
 }
 
 fn year_from_date(date: Option<&str>) -> Option<String> {

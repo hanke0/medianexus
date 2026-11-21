@@ -392,6 +392,7 @@ fn chart_item(media_type: &str, row: ChartItem) -> Option<MediaItem> {
         popularity: None,
         vote_average,
         seasons: Vec::new(),
+        credits: None,
     })
 }
 

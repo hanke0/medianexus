@@ -6,7 +6,7 @@ use crate::domain::settings::IntegrationSettings;
 use crate::domain::track::{CreateTrackRequest, Track};
 use crate::error::ApiErrorBody;
 use crate::infra::media_server::LibraryPresence;
-use crate::infra::tmdb::{MediaItem, TvEpisode, TvSeason};
+use crate::infra::tmdb::{Credits, MediaItem, Person, TvEpisode, TvSeason};
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 
@@ -54,6 +54,8 @@ use utoipa::{Modify, OpenApi};
         handlers::users::CreateUserRequest,
         handlers::health::HealthResponse,
         MediaItem,
+        Credits,
+        Person,
         TvSeason,
         TvEpisode,
         Track,
