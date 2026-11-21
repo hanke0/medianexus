@@ -78,11 +78,11 @@ impl MTeamIndexer {
 
 #[async_trait]
 impl PtIndexer for MTeamIndexer {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> &str {
         SITE_ID
     }
 
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         SITE_NAME
     }
 

@@ -234,8 +234,9 @@ export type IntegrationSettings = {
   plex_token_expires_at?: string;
   jellyfin_url: string;
   jellyfin_api_key: string;
-  /** Preferred PT site id (`mteam`, …). Empty = search all configured. */
+  /** Preferred PT site id (`mteam`, `torznab:<id>`, …). Empty = search all configured. */
   pt_primary_site: string;
+  torznab_indexers: TorznabIndexerConfig[];
   /** PT search interval in seconds (default 10800 = 3h). Min 60. Aligned from local midnight. */
   schedule_search_interval_secs: number;
   /** Deprecated; ignored by server. */
@@ -250,7 +251,22 @@ export type IntegrationSettings = {
   schedule_browse_warm_at: string;
 };
 
-export type ConnectionTarget = "mteam" | "qbittorrent" | "jellyfin" | "plex";
+export type TorznabIndexerConfig = {
+  /** Assigned by the server on first save; site id is `torznab:<id>`. */
+  id: string;
+  name: string;
+  /** Torznab feed URL from Jackett / Prowlarr. */
+  url: string;
+  api_key: string;
+  enabled: boolean;
+};
+
+export type ConnectionTarget =
+  | "mteam"
+  | "qbittorrent"
+  | "jellyfin"
+  | "plex"
+  | `torznab:${string}`;
 
 export type ConnectionTestResult = {
   ok: boolean;
@@ -326,6 +342,11 @@ export const endpoints = {
     api<PlexLinkStatus>("/settings/plex/link", { method: "DELETE" }),
   testConnection: (target: ConnectionTarget) =>
     api<ConnectionTestResult>(`/settings/test/${target}`, { method: "POST" }),
+  testTorznab: (draft: Pick<TorznabIndexerConfig, "name" | "url" | "api_key">) =>
+    api<ConnectionTestResult>("/settings/torznab/test", {
+      method: "POST",
+      body: JSON.stringify(draft),
+    }),
   maintenanceTools: () => api<MaintenanceToolDto[]>("/maintenance/tools"),
   runMaintenance: (tool: string) =>
     api<MaintenanceJob>("/maintenance/run", {

@@ -1,7 +1,7 @@
 use crate::api::middleware::auth::AuthContext;
 use crate::domain::auth::AuthUser;
 use crate::domain::connection_test::{self, ConnectionTarget, ConnectionTestResult};
-use crate::domain::settings::{self, IntegrationSettings};
+use crate::domain::settings::{self, IntegrationSettings, TorznabIndexerConfig};
 use crate::error::{AppError, AppResult};
 use crate::infra::plex::{self, PlexLinkStart, PlexLinkStatus};
 use crate::state::AppState;
@@ -110,7 +110,7 @@ pub async fn plex_unlink(
     post,
     path = "/settings/test/{target}",
     tag = "Settings",
-    params(("target" = String, Path, description = "mteam | qbittorrent | jellyfin | plex")),
+    params(("target" = String, Path, description = "mteam | qbittorrent | jellyfin | plex | torznab:<id>")),
     responses((status = 200, body = ConnectionTestResult)),
     security(("bearer_auth" = []))
 )]
@@ -125,7 +125,28 @@ pub async fn test_connection(
     ))
 }
 
+#[utoipa::path(
+    post,
+    path = "/settings/torznab/test",
+    tag = "Settings",
+    request_body = TorznabIndexerConfig,
+    responses((status = 200, body = ConnectionTestResult)),
+    security(("bearer_auth" = []))
+)]
+pub async fn test_torznab(
+    State(state): State<AppState>,
+    Extension(AuthContext(user)): Extension<AuthContext>,
+    Json(body): Json<TorznabIndexerConfig>,
+) -> AppResult<Json<ConnectionTestResult>> {
+    Ok(Json(
+        connection_test::test_torznab_draft(&state, &user, &body).await?,
+    ))
+}
+
 fn parse_target(raw: &str) -> AppResult<ConnectionTarget> {
+    if let Some(id) = raw.trim().strip_prefix(crate::infra::pt::torznab::SITE_PREFIX) {
+        return Ok(ConnectionTarget::Torznab(id.to_string()));
+    }
     match raw.trim().to_ascii_lowercase().as_str() {
         "mteam" => Ok(ConnectionTarget::Mteam),
         "qbittorrent" | "qb" => Ok(ConnectionTarget::Qbittorrent),

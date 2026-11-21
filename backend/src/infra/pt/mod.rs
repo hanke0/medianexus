@@ -5,6 +5,7 @@
 //! 2. Registering it in [`PtRegistry::from_settings`]
 
 pub mod mteam;
+pub mod torznab;
 
 use crate::domain::settings::IntegrationSettings;
 use crate::error::{AppError, AppResult};
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub use mteam::{MTeamIndexer, SITE_ID as MTEAM_SITE_ID};
+pub use torznab::TorznabIndexer;
 
 /// Logical media category for PT search.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,10 +58,10 @@ pub struct PtTorrent {
 
 #[async_trait]
 pub trait PtIndexer: Send + Sync {
-    /// Machine id used in DB / registry (e.g. `mteam`).
-    fn id(&self) -> &'static str;
+    /// Machine id used in DB / registry (e.g. `mteam`, `torznab:<id>`).
+    fn id(&self) -> &str;
     /// Human-readable name.
-    fn name(&self) -> &'static str;
+    fn name(&self) -> &str;
     fn configured(&self) -> bool;
 
     async fn search(&self, query: &PtSearchQuery) -> AppResult<Vec<PtTorrent>>;
@@ -78,16 +80,27 @@ impl PtRegistry {
 
         // Register known sites here when adding new indexers.
         let mteam = MTeamIndexer::new(
-            http,
+            http.clone(),
             settings.mteam_api_base.clone(),
             settings.mteam_api_key.clone(),
         );
         indexers.push(Arc::new(mteam));
 
+        for cfg in &settings.torznab_indexers {
+            indexers.push(Arc::new(TorznabIndexer::new(
+                http.clone(),
+                &cfg.id,
+                cfg.name.clone(),
+                &cfg.url,
+                cfg.api_key.clone(),
+                cfg.enabled,
+            )));
+        }
+
         Self { indexers }
     }
 
-    pub fn list(&self) -> Vec<(&'static str, &'static str, bool)> {
+    pub fn list(&self) -> Vec<(&str, &str, bool)> {
         self.indexers
             .iter()
             .map(|i| (i.id(), i.name(), i.configured()))
@@ -116,7 +129,8 @@ impl PtRegistry {
             .map(|i| i.as_ref())
             .ok_or_else(|| {
                 AppError::BadRequest(
-                    "no PT site configured (set M-Team API key in settings)".into(),
+                    "no PT site configured (set M-Team API key or add a Torznab indexer in settings)"
+                        .into(),
                 )
             })
     }
@@ -131,13 +145,14 @@ impl PtRegistry {
             return self.get(site)?.search(query).await;
         }
 
+        let configured: Vec<_> = self.indexers.iter().filter(|i| i.configured()).collect();
+        let results =
+            futures_util::future::join_all(configured.iter().map(|i| i.search(query))).await;
+
         let mut all = Vec::new();
         let mut errors = Vec::new();
-        for indexer in &self.indexers {
-            if !indexer.configured() {
-                continue;
-            }
-            match indexer.search(query).await {
+        for (indexer, result) in configured.iter().zip(results) {
+            match result {
                 Ok(mut hits) => all.append(&mut hits),
                 Err(e) => {
                     tracing::warn!(site = indexer.id(), "PT search failed: {e}");

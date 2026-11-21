@@ -39,6 +39,7 @@ use utoipa::{Modify, OpenApi};
         handlers::settings::plex_link_status,
         handlers::settings::plex_unlink,
         handlers::settings::test_connection,
+        handlers::settings::test_torznab,
         handlers::maintenance::list_tools,
         handlers::maintenance::run_tool,
         handlers::maintenance::list_jobs,

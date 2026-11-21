@@ -27,11 +27,16 @@ struct IntegrationBundle {
     clients: IntegrationClients,
 }
 
+/// Sent on every outbound request; reverse proxies in front of self-hosted services
+/// often reject non-browser User-Agents.
+pub const HTTP_USER_AGENT: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+
 impl AppState {
     pub async fn new(db: SqlitePool, config: Config) -> AppResult<Self> {
         let http = reqwest::Client::builder()
             .cookie_store(true)
-            .user_agent("MediaNexus/0.1")
+            .user_agent(HTTP_USER_AGENT)
             .build()
             .expect("http client");
 

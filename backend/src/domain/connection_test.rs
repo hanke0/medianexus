@@ -1,9 +1,10 @@
 use crate::domain::auth::AuthUser;
-use crate::domain::settings;
+use crate::domain::settings::{self, TorznabIndexerConfig};
 use crate::error::{AppError, AppResult};
 use crate::infra::media_server;
 use crate::infra::plex::PlexClient;
 use crate::infra::pt::mteam::MTeamIndexer;
+use crate::infra::pt::{PtIndexer, TorznabIndexer};
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -15,6 +16,8 @@ pub enum ConnectionTarget {
     Qbittorrent,
     Jellyfin,
     Plex,
+    /// Torznab indexer config id.
+    Torznab(String),
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -72,13 +75,48 @@ pub async fn test_connection(
             };
             plex.test_connection().await.map(|_| "Plex 连接成功".into())
         }
+        ConnectionTarget::Torznab(id) => {
+            let Some(cfg) = settings.torznab_indexers.iter().find(|c| c.id == id) else {
+                return Err(AppError::NotFound(format!("Torznab indexer not found: {id}")));
+            };
+            check_torznab(state, cfg).await
+        }
     };
 
+    Ok(into_result(result))
+}
+
+/// Tests a Torznab endpoint that may not be saved yet.
+pub async fn test_torznab_draft(
+    state: &AppState,
+    actor: &AuthUser,
+    cfg: &TorznabIndexerConfig,
+) -> AppResult<ConnectionTestResult> {
+    if !actor.is_admin() {
+        return Err(AppError::Forbidden("admin only".into()));
+    }
+    Ok(into_result(check_torznab(state, cfg).await))
+}
+
+async fn check_torznab(state: &AppState, cfg: &TorznabIndexerConfig) -> AppResult<String> {
+    let indexer = TorznabIndexer::new(
+        state.http.clone(),
+        &cfg.id,
+        cfg.name.clone(),
+        &cfg.url,
+        cfg.api_key.trim().to_string(),
+        true,
+    );
+    indexer.test_connection().await?;
+    Ok(format!("{} 连接成功", indexer.name()))
+}
+
+fn into_result(result: AppResult<String>) -> ConnectionTestResult {
     match result {
-        Ok(message) => Ok(ConnectionTestResult { ok: true, message }),
-        Err(e) => Ok(ConnectionTestResult {
+        Ok(message) => ConnectionTestResult { ok: true, message },
+        Err(e) => ConnectionTestResult {
             ok: false,
             message: e.to_string(),
-        }),
+        },
     }
 }

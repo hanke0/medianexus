@@ -42,6 +42,7 @@ sha1 = "0.10"
 sha2 = "0.11.1"
 getrandom = { version = "0.4.3", features = ["std"] }
 if-addrs = "0.14"
+roxmltree = "0.21"
 
 [[bin]]
 name = "medianexus-backend"

@@ -65,9 +65,12 @@ pub struct IntegrationSettings {
     pub jellyfin_url: String,
     #[serde(default)]
     pub jellyfin_api_key: String,
-    /// Preferred PT site id (`mteam`, …). Empty = search all configured sites.
+    /// Preferred PT site id (`mteam`, `torznab:<id>`, …). Empty = search all configured sites.
     #[serde(default)]
     pub pt_primary_site: String,
+    /// User-defined Torznab endpoints (Jackett, Prowlarr, …).
+    #[serde(default)]
+    pub torznab_indexers: Vec<TorznabIndexerConfig>,
 
     /// PT search interval (seconds). Default 3 hours. Min 60. Aligned from local midnight.
     #[serde(default = "default_search_interval")]
@@ -94,6 +97,26 @@ pub struct IntegrationSettings {
     /// Empty disables the refresh and cached pages expire at local midnight.
     #[serde(default = "default_browse_warm_at")]
     pub schedule_browse_warm_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TorznabIndexerConfig {
+    /// Stable id; assigned by the server when empty. Site id is `torznab:<id>`.
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// Torznab feed URL, e.g. `http://jackett:9117/api/v2.0/indexers/all/results/torznab/`.
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_tmdb_language() -> String {
@@ -155,6 +178,7 @@ impl Default for IntegrationSettings {
             jellyfin_url: String::new(),
             jellyfin_api_key: String::new(),
             pt_primary_site: String::new(),
+            torznab_indexers: Vec::new(),
             schedule_search_interval_secs: default_search_interval(),
             schedule_search_at: String::new(),
             schedule_download_interval_secs: default_download_interval(),
@@ -257,6 +281,10 @@ pub async fn load(db: &SqlitePool) -> AppResult<IntegrationSettings> {
             "jellyfin_url" => s.jellyfin_url = value,
             "jellyfin_api_key" => s.jellyfin_api_key = value,
             "pt_primary_site" => s.pt_primary_site = value,
+            "torznab_indexers" => match serde_json::from_str(&value) {
+                Ok(list) => s.torznab_indexers = list,
+                Err(e) => tracing::warn!("ignoring invalid torznab_indexers setting: {e}"),
+            },
             "schedule_search_interval_secs" => {
                 s.schedule_search_interval_secs = parse_u64(&value, default_search_interval());
             }
@@ -285,6 +313,8 @@ pub async fn save(db: &SqlitePool, s: &IntegrationSettings) -> AppResult<()> {
     let search_interval = s.schedule_search_interval_secs.to_string();
     let download_interval = s.schedule_download_interval_secs.to_string();
     let library_interval = s.schedule_library_scan_interval_secs.to_string();
+    let torznab_indexers = serde_json::to_string(&s.torznab_indexers)
+        .map_err(|e| AppError::Internal(e.to_string()))?;
 
     let pairs = [
         ("tmdb_api_key", s.tmdb_api_key.as_str()),
@@ -317,6 +347,7 @@ pub async fn save(db: &SqlitePool, s: &IntegrationSettings) -> AppResult<()> {
         ("jellyfin_url", s.jellyfin_url.as_str()),
         ("jellyfin_api_key", s.jellyfin_api_key.as_str()),
         ("pt_primary_site", s.pt_primary_site.as_str()),
+        ("torznab_indexers", torznab_indexers.as_str()),
         ("schedule_search_interval_secs", search_interval.as_str()),
         ("schedule_search_at", s.schedule_search_at.as_str()),
         (
@@ -394,10 +425,24 @@ pub async fn update_for_admin(
     settings.plex_device_kid = current.plex_device_kid;
     settings.plex_pin_id = current.plex_pin_id;
     settings.plex_pin_code = current.plex_pin_code;
+    normalize_torznab(&mut settings.torznab_indexers);
 
     let settings = normalize_schedule(settings)?;
     save(db, &settings).await?;
     Ok(redact_plex_secrets(load(db).await?))
+}
+
+fn normalize_torznab(list: &mut [TorznabIndexerConfig]) {
+    let mut seen = std::collections::HashSet::new();
+    for cfg in list.iter_mut() {
+        cfg.id = cfg.id.trim().to_string();
+        if cfg.id.is_empty() || !seen.insert(cfg.id.clone()) {
+            cfg.id = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
+            seen.insert(cfg.id.clone());
+        }
+        cfg.url = cfg.url.trim().to_string();
+        cfg.api_key = cfg.api_key.trim().to_string();
+    }
 }
 
 fn redact_plex_secrets(mut s: IntegrationSettings) -> IntegrationSettings {

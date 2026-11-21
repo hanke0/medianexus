@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { Navigate } from "react-router-dom";
 import { Select } from "@/components/Select";
 import { useToast } from "@/components/Toast";
@@ -7,8 +7,10 @@ import {
   ApiError,
   endpoints,
   type ConnectionTarget,
+  type ConnectionTestResult,
   type IntegrationSettings,
   type PlexLinkStatus,
+  type TorznabIndexerConfig,
 } from "@/lib/api";
 import { getUser, isAdmin } from "@/lib/auth";
 import styles from "./SettingsPage.module.css";
@@ -33,6 +35,7 @@ const empty: IntegrationSettings = {
   jellyfin_url: "",
   jellyfin_api_key: "",
   pt_primary_site: "",
+  torznab_indexers: [],
   schedule_search_interval_secs: 10800,
   schedule_download_interval_secs: 60,
   schedule_library_scan_interval_secs: 86400,
@@ -43,6 +46,24 @@ const PT_SITE_OPTIONS = [
   { value: "", label: "全部已配置站点" },
   { value: "mteam", label: "M-Team" },
 ];
+
+const ENABLED_OPTIONS = [
+  { value: "on", label: "启用" },
+  { value: "off", label: "停用" },
+];
+
+const EMPTY_TORZNAB_DRAFT = { name: "", url: "", api_key: "" };
+
+function torznabLabel(indexer: TorznabIndexerConfig, index: number) {
+  return indexer.name.trim() || `Torznab #${index + 1}`;
+}
+
+function ptSiteOptions(indexers: TorznabIndexerConfig[]) {
+  const torznab = indexers.flatMap((t, i) =>
+    t.id ? [{ value: `torznab:${t.id}`, label: torznabLabel(t, i) }] : [],
+  );
+  return [...PT_SITE_OPTIONS, ...torznab];
+}
 
 const TMDB_LANGUAGE_OPTIONS = [
   { value: "zh-CN", label: "简体中文 (zh-CN)" },
@@ -73,6 +94,10 @@ export function SettingsPage() {
   const [plexStatus, setPlexStatus] = useState<PlexLinkStatus | null>(null);
   const [plexBusy, setPlexBusy] = useState(false);
   const [testing, setTesting] = useState<ConnectionTarget | null>(null);
+  const [torznabDraft, setTorznabDraft] = useState(EMPTY_TORZNAB_DRAFT);
+  const [torznabCheck, setTorznabCheck] = useState<ConnectionTestResult | null>(null);
+  const [torznabTesting, setTorznabTesting] = useState(false);
+  const torznabDialog = useRef<HTMLDialogElement>(null);
   const formRef = useRef(form);
   const saveTimer = useRef<number | undefined>(undefined);
   formRef.current = form;
@@ -168,6 +193,68 @@ export function SettingsPage() {
     (e: ChangeEvent<HTMLInputElement>) => {
       patch({ [key]: e.target.value } as Partial<IntegrationSettings>);
     };
+
+  const patchTorznab = (index: number, partial: Partial<TorznabIndexerConfig>) => {
+    patch({
+      torznab_indexers: form.torznab_indexers.map((t, i) =>
+        i === index ? { ...t, ...partial } : t,
+      ),
+    });
+  };
+
+  const openTorznabDialog = () => {
+    setTorznabDraft(EMPTY_TORZNAB_DRAFT);
+    setTorznabCheck(null);
+    torznabDialog.current?.showModal();
+  };
+
+  const editTorznabDraft = (partial: Partial<typeof EMPTY_TORZNAB_DRAFT>) => {
+    setTorznabDraft((d) => ({ ...d, ...partial }));
+    if ("url" in partial || "api_key" in partial) setTorznabCheck(null);
+  };
+
+  const testTorznabDraft = async () => {
+    setTorznabTesting(true);
+    try {
+      setTorznabCheck(await endpoints.testTorznab(torznabDraft));
+    } catch (err) {
+      setTorznabCheck({
+        ok: false,
+        message: err instanceof ApiError ? err.message : "连接测试失败",
+      });
+    } finally {
+      setTorznabTesting(false);
+    }
+  };
+
+  const submitTorznab = (e: FormEvent) => {
+    e.preventDefault();
+    if (!torznabCheck?.ok) {
+      void testTorznabDraft();
+      return;
+    }
+    patch({
+      torznab_indexers: [
+        ...form.torznab_indexers,
+        {
+          id: "",
+          name: torznabDraft.name.trim(),
+          url: torznabDraft.url.trim(),
+          api_key: torznabDraft.api_key.trim(),
+          enabled: true,
+        },
+      ],
+    });
+    torznabDialog.current?.close();
+  };
+
+  const removeTorznab = (index: number) => {
+    const removed = form.torznab_indexers[index];
+    patch({
+      torznab_indexers: form.torznab_indexers.filter((_, i) => i !== index),
+      ...(form.pt_primary_site === `torznab:${removed.id}` ? { pt_primary_site: "" } : {}),
+    });
+  };
 
   const setIntervalMinutes =
     (key: keyof IntegrationSettings) =>
@@ -267,10 +354,151 @@ export function SettingsPage() {
             <Select
               value={form.pt_primary_site}
               onChange={(v) => patch({ pt_primary_site: v })}
-              options={PT_SITE_OPTIONS}
+              options={ptSiteOptions(form.torznab_indexers)}
             />
           </label>
         </fieldset>
+
+        <fieldset>
+          <legend>Torznab（Jackett / Prowlarr）</legend>
+          <p className={`notice ${styles.scheduleHint}`}>
+            填写 Jackett 中索引器的「Torznab Feed」地址（如
+            http://127.0.0.1:9117/api/v2.0/indexers/all/results/torznab/）和 API Key，可添加多个。仅支持
+            .torrent 下载，磁力链接结果会被忽略。
+          </p>
+          <div className={styles.testRow}>
+            <button type="button" className="btn ghost" onClick={openTorznabDialog}>
+              添加 Torznab
+            </button>
+          </div>
+        </fieldset>
+
+        <dialog ref={torznabDialog} className={styles.dialog}>
+          <form className={styles.dialogForm} onSubmit={submitTorznab}>
+            <h2 className={styles.dialogTitle}>添加 Torznab</h2>
+            <label className="field">
+              <span>名称</span>
+              <input
+                value={torznabDraft.name}
+                onChange={(e) => editTorznabDraft({ name: e.target.value })}
+                placeholder="Jackett"
+                autoFocus
+              />
+            </label>
+            <label className="field">
+              <span>Torznab URL</span>
+              <input
+                value={torznabDraft.url}
+                onChange={(e) => editTorznabDraft({ url: e.target.value })}
+                placeholder="http://127.0.0.1:9117/api/v2.0/indexers/all/results/torznab/"
+                required
+              />
+            </label>
+            <label className="field">
+              <span>API Key</span>
+              <input
+                type="password"
+                value={torznabDraft.api_key}
+                onChange={(e) => editTorznabDraft({ api_key: e.target.value })}
+                autoComplete="off"
+              />
+            </label>
+            {torznabCheck && (
+              <p
+                className={`${styles.dialogStatus} ${torznabCheck.ok ? styles.statusOk : styles.statusError}`}
+                role="status"
+              >
+                {torznabCheck.message}
+              </p>
+            )}
+            <div className={styles.dialogActions}>
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={torznabTesting || !torznabDraft.url.trim()}
+                onClick={() => void testTorznabDraft()}
+              >
+                {torznabTesting ? "测试中…" : "测试连接"}
+              </button>
+              <span className={styles.dialogSpacer} />
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => torznabDialog.current?.close()}
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                className="btn"
+                disabled={!torznabCheck?.ok}
+                title={torznabCheck?.ok ? undefined : "请先测试连接"}
+              >
+                添加
+              </button>
+            </div>
+          </form>
+        </dialog>
+
+        {form.torznab_indexers.map((indexer, index) => {
+          const target = `torznab:${indexer.id}` as const;
+          return (
+            <fieldset key={index}>
+              <legend>{torznabLabel(indexer, index)}</legend>
+              <label className="field">
+                <span>名称</span>
+                <input
+                  value={indexer.name}
+                  onChange={(e) => patchTorznab(index, { name: e.target.value })}
+                  placeholder="Jackett"
+                />
+              </label>
+              <label className="field">
+                <span>Torznab URL</span>
+                <input
+                  value={indexer.url}
+                  onChange={(e) => patchTorznab(index, { url: e.target.value })}
+                  placeholder="http://127.0.0.1:9117/api/v2.0/indexers/all/results/torznab/"
+                />
+              </label>
+              <label className="field">
+                <span>API Key</span>
+                <input
+                  type="password"
+                  value={indexer.api_key}
+                  onChange={(e) => patchTorznab(index, { api_key: e.target.value })}
+                  autoComplete="off"
+                />
+              </label>
+              <label className="field">
+                <span>状态</span>
+                <Select
+                  value={indexer.enabled ? "on" : "off"}
+                  onChange={(v) => patchTorznab(index, { enabled: v === "on" })}
+                  options={ENABLED_OPTIONS}
+                  aria-label="Torznab 状态"
+                />
+              </label>
+              <div className={`${styles.testRow} ${styles.actionRow}`}>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={testing !== null || !indexer.id}
+                  onClick={() => void runConnectionTest(target)}
+                >
+                  {testing === target ? "测试中…" : "测试连接"}
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => removeTorznab(index)}
+                >
+                  删除
+                </button>
+              </div>
+            </fieldset>
+          );
+        })}
 
         <fieldset>
           <legend>M-Team</legend>
