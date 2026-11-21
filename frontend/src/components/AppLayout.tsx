@@ -46,6 +46,7 @@ export function AppLayout() {
           <NavLink to="/" end>
             发现
           </NavLink>
+          <NavLink to="/library">影视库</NavLink>
           <NavLink to="/tracks">追踪</NavLink>
           {isAdmin(user) && <NavLink to="/admin/settings">设置</NavLink>}
           {isAdmin(user) && <NavLink to="/admin/maintenance">维护</NavLink>}

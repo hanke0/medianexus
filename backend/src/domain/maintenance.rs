@@ -24,19 +24,6 @@ pub struct MaintenanceRunResult {
     pub count: Option<i64>,
 }
 
-#[derive(Debug, Clone, Serialize, sqlx::FromRow, ToSchema)]
-pub struct LibraryItemRow {
-    pub id: String,
-    pub source: String,
-    pub media_type: String,
-    pub external_id: String,
-    pub title: String,
-    pub year: Option<String>,
-    pub tmdb_id: Option<i64>,
-    pub imdb_id: Option<String>,
-    pub synced_at: String,
-}
-
 pub fn list_tools() -> Vec<MaintenanceToolDto> {
     vec![
         MaintenanceToolDto {
@@ -182,14 +169,17 @@ async fn replace_library_item(db: &mut sqlx::SqliteConnection, item: &CatalogIte
     sqlx::query(
         r#"
         INSERT INTO library_items (
-            id, source, media_type, external_id, title, year, tmdb_id, imdb_id, synced_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+            id, source, media_type, external_id, title, year, tmdb_id, imdb_id,
+            poster_path, web_url, synced_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
         ON CONFLICT(source, external_id) DO UPDATE SET
             title = excluded.title,
             year = excluded.year,
             tmdb_id = excluded.tmdb_id,
             imdb_id = excluded.imdb_id,
             media_type = excluded.media_type,
+            poster_path = excluded.poster_path,
+            web_url = excluded.web_url,
             synced_at = datetime('now')
         "#,
     )
@@ -201,6 +191,8 @@ async fn replace_library_item(db: &mut sqlx::SqliteConnection, item: &CatalogIte
     .bind(&item.year)
     .bind(item.tmdb_id)
     .bind(&item.imdb_id)
+    .bind(&item.poster_path)
+    .bind(&item.web_url)
     .execute(db)
     .await?;
     Ok(())
@@ -260,72 +252,6 @@ async fn refresh_plex_jwt(state: &AppState) {
     }
 }
 
-pub async fn list_library_items(
-    state: &AppState,
-    actor: &AuthUser,
-    media_type: Option<&str>,
-    source: Option<&str>,
-    limit: i64,
-    offset: i64,
-) -> AppResult<Vec<LibraryItemRow>> {
-    if !actor.is_admin() {
-        return Err(AppError::Forbidden("admin only".into()));
-    }
-    let limit = limit.clamp(1, 200);
-    let offset = offset.max(0);
-
-    let rows = match (media_type, source) {
-        (Some(mt), Some(src)) => {
-            sqlx::query_as::<_, LibraryItemRow>(
-                r#"SELECT * FROM library_items
-                   WHERE media_type = ? AND source = ?
-                   ORDER BY title COLLATE NOCASE LIMIT ? OFFSET ?"#,
-            )
-            .bind(mt)
-            .bind(src)
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(&state.db)
-            .await?
-        }
-        (Some(mt), None) => {
-            sqlx::query_as::<_, LibraryItemRow>(
-                r#"SELECT * FROM library_items
-                   WHERE media_type = ?
-                   ORDER BY title COLLATE NOCASE LIMIT ? OFFSET ?"#,
-            )
-            .bind(mt)
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(&state.db)
-            .await?
-        }
-        (None, Some(src)) => {
-            sqlx::query_as::<_, LibraryItemRow>(
-                r#"SELECT * FROM library_items
-                   WHERE source = ?
-                   ORDER BY title COLLATE NOCASE LIMIT ? OFFSET ?"#,
-            )
-            .bind(src)
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(&state.db)
-            .await?
-        }
-        (None, None) => {
-            sqlx::query_as::<_, LibraryItemRow>(
-                r#"SELECT * FROM library_items
-                   ORDER BY title COLLATE NOCASE LIMIT ? OFFSET ?"#,
-            )
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(&state.db)
-            .await?
-        }
-    };
-    Ok(rows)
-}
-
 pub async fn library_item_count(state: &AppState) -> AppResult<i64> {
     let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM library_items")
         .fetch_one(&state.db)
@@ -343,39 +269,41 @@ pub async fn find_in_local_catalog(
     let mut matches = Vec::new();
 
     if let Some(imdb) = imdb_id.map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        let rows: Vec<(String, String, String)> = sqlx::query_as(
-            r#"SELECT source, title, imdb_id FROM library_items
+        let rows: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
+            r#"SELECT source, title, imdb_id, web_url FROM library_items
                WHERE media_type = ? AND imdb_id = ?"#,
         )
         .bind(media_type)
         .bind(imdb)
         .fetch_all(db)
         .await?;
-        for (source, title, id) in rows {
+        for (source, title, id, web_url) in rows {
             matches.push(media_server::LibraryMatch {
                 source,
                 title,
                 matched_by: "imdb".into(),
                 external_id: Some(id),
+                web_url,
             });
         }
     }
 
     if matches.is_empty() {
-        let rows: Vec<(String, String, Option<i64>)> = sqlx::query_as(
-            r#"SELECT source, title, tmdb_id FROM library_items
+        let rows: Vec<(String, String, Option<i64>, Option<String>)> = sqlx::query_as(
+            r#"SELECT source, title, tmdb_id, web_url FROM library_items
                WHERE media_type = ? AND tmdb_id = ?"#,
         )
         .bind(media_type)
         .bind(tmdb_id)
         .fetch_all(db)
         .await?;
-        for (source, title, id) in rows {
+        for (source, title, id, web_url) in rows {
             matches.push(media_server::LibraryMatch {
                 source,
                 title,
                 matched_by: "tmdb".into(),
                 external_id: id.map(|v| v.to_string()),
+                web_url,
             });
         }
     }

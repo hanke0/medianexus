@@ -100,6 +100,7 @@ export type LibraryMatch = {
   title: string;
   matched_by: string;
   external_id?: string | null;
+  web_url?: string | null;
 };
 
 export type LibraryPresence = {
@@ -130,16 +131,24 @@ export type MaintenanceJob = {
   error?: string | null;
 };
 
-export type LibraryItemRow = {
-  id: string;
+export type LibrarySource = {
   source: string;
+  web_url?: string | null;
+};
+
+export type LibraryEntry = {
   media_type: string;
-  external_id: string;
   title: string;
   year?: string | null;
   tmdb_id?: number | null;
   imdb_id?: string | null;
-  synced_at: string;
+  poster_url?: string | null;
+  sources: LibrarySource[];
+};
+
+export type LibraryPage = {
+  items: LibraryEntry[];
+  total: number;
 };
 
 export type Track = {
@@ -318,8 +327,6 @@ export const endpoints = {
     if (params?.limit != null) q.set("limit", String(params.limit));
     if (params?.offset != null) q.set("offset", String(params.offset));
     const qs = q.toString();
-    return api<LibraryItemRow[]>(
-      `/maintenance/library-items${qs ? `?${qs}` : ""}`,
-    );
+    return api<LibraryPage>(`/library/items${qs ? `?${qs}` : ""}`);
   },
 };

@@ -16,7 +16,8 @@ use utoipa_swagger_ui::SwaggerUi;
 pub fn build_router(state: AppState) -> Router {
     let public = Router::new()
         .route("/health", get(handlers::health::health))
-        .route("/auth/login", post(handlers::auth::login));
+        .route("/auth/login", post(handlers::auth::login))
+        .route("/library/posters/{id}", get(handlers::library::poster));
 
     let protected = Router::new()
         .route("/auth/me", get(handlers::auth::me))
@@ -81,10 +82,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/maintenance/tools", get(handlers::maintenance::list_tools))
         .route("/maintenance/run", post(handlers::maintenance::run_tool))
         .route("/maintenance/jobs", get(handlers::maintenance::list_jobs))
-        .route(
-            "/maintenance/library-items",
-            get(handlers::maintenance::list_library_items),
-        )
+        .route("/library/items", get(handlers::library::list_items))
         .layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
     let api = Router::new().merge(public).merge(protected);

@@ -8,6 +8,7 @@ import { AdminUsersPage } from "@/pages/AdminUsersPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { MediaDetailPage } from "@/pages/MediaDetailPage";
 import { MaintenancePage } from "@/pages/MaintenancePage";
+import { LibraryPage } from "@/pages/LibraryPage";
 
 const router = createBrowserRouter([
   { path: "/login", element: <LoginPage /> },
@@ -19,6 +20,7 @@ const router = createBrowserRouter([
     ),
     children: [
       { path: "/", element: <BrowsePage /> },
+      { path: "/library", element: <LibraryPage /> },
       { path: "/media/:mediaType/:tmdbId", element: <MediaDetailPage /> },
       { path: "/tracks", element: <TracksPage /> },
       { path: "/admin/users", element: <AdminUsersPage /> },

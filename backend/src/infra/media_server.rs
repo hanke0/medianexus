@@ -10,6 +10,8 @@ pub struct LibraryMatch {
     pub title: String,
     pub matched_by: String,
     pub external_id: Option<String>,
+    /// Item page in the Plex / Jellyfin web app, when known from the synced catalog.
+    pub web_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -28,6 +30,9 @@ pub struct CatalogItem {
     pub year: Option<String>,
     pub tmdb_id: Option<i64>,
     pub imdb_id: Option<String>,
+    /// Server-relative image path, fetched through `fetch_poster`.
+    pub poster_path: Option<String>,
+    pub web_url: Option<String>,
 }
 
 pub async fn trigger_scans(
@@ -134,6 +139,48 @@ pub async fn list_remote_catalog(
     Ok((items, notes))
 }
 
+/// Download a catalog poster from its server, resized for grid display.
+/// Returns `(content_type, bytes)`.
+pub async fn fetch_poster(
+    http: &reqwest::Client,
+    settings: &IntegrationSettings,
+    source: &str,
+    poster_path: &str,
+) -> AppResult<(String, Vec<u8>)> {
+    let req = match source {
+        "plex" => {
+            let plex = PlexClient::try_from_settings(http.clone(), settings)
+                .ok_or_else(|| AppError::NotFound("Plex not configured".into()))?;
+            plex.get("/photo/:/transcode")?.query(&[
+                ("width", "342"),
+                ("height", "513"),
+                ("minSize", "1"),
+                ("upscale", "1"),
+                ("url", poster_path),
+            ])
+        }
+        "jellyfin" => {
+            let base = settings.jellyfin_url.trim().trim_end_matches('/');
+            let key = settings.jellyfin_api_key.trim();
+            if base.is_empty() || key.is_empty() {
+                return Err(AppError::NotFound("Jellyfin not configured".into()));
+            }
+            http.get(format!("{base}{poster_path}"))
+                .header("Authorization", jellyfin_authorization(key))
+                .query(&[("fillWidth", "342"), ("quality", "90")])
+        }
+        _ => return Err(AppError::NotFound("unknown source".into())),
+    };
+    let resp = req.send().await?.error_for_status()?;
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("image/jpeg")
+        .to_string();
+    Ok((content_type, resp.bytes().await?.to_vec()))
+}
+
 /// Jellyfin 10.9+/12 reject legacy `X-Emby-Token`; use MediaBrowser Authorization.
 fn jellyfin_authorization(api_key: &str) -> String {
     let token = api_key.trim().replace('"', "");
@@ -216,6 +263,17 @@ async fn list_jellyfin_catalog(
                     format!("{media_type}-{}", item.name.as_deref().unwrap_or("x"))
                 });
                 let (tmdb_id, imdb_id) = extract_jellyfin_ids(&item);
+                let poster_path = item.id.as_ref().and_then(|id| {
+                    let tag = item.image_tags.as_ref()?.get("Primary")?;
+                    Some(format!("/Items/{id}/Images/Primary?tag={}", urlencoding::encode(tag)))
+                });
+                let web_url = item.id.as_ref().map(|id| {
+                    let mut url = format!("{base}/web/#/details?id={id}");
+                    if let Some(server) = &item.server_id {
+                        url.push_str(&format!("&serverId={server}"));
+                    }
+                    url
+                });
                 out.push(CatalogItem {
                     source: "jellyfin".into(),
                     media_type: media_type.into(),
@@ -224,6 +282,8 @@ async fn list_jellyfin_catalog(
                     year: item.production_year.map(|y| y.to_string()),
                     tmdb_id,
                     imdb_id,
+                    poster_path,
+                    web_url,
                 });
             }
             start += page_size;
@@ -255,6 +315,11 @@ async fn list_plex_catalog(
     library_id: Option<&str>,
 ) -> AppResult<Vec<CatalogItem>> {
     let sections = plex_sections(plex, library_id).await?;
+    let identity: PlexContainer = plex.send_json(plex.get("/identity")?).await?;
+    let machine_id = identity
+        .media_container
+        .and_then(|c| c.machine_identifier)
+        .filter(|id| !id.is_empty());
     let mut out = Vec::new();
 
     for section in sections {
@@ -289,6 +354,13 @@ async fn list_plex_catalog(
                     .or_else(|| item.key.clone())
                     .unwrap_or_else(|| item.title.clone().unwrap_or_default());
                 let (tmdb_id, imdb_id) = extract_plex_ids(&item);
+                let web_url = match (&machine_id, &item.rating_key) {
+                    (Some(mid), Some(key)) => Some(format!(
+                        "https://app.plex.tv/desktop/#!/server/{mid}/details?key={}",
+                        urlencoding::encode(&format!("/library/metadata/{key}"))
+                    )),
+                    _ => None,
+                };
                 out.push(CatalogItem {
                     source: "plex".into(),
                     media_type: media_type.into(),
@@ -297,6 +369,8 @@ async fn list_plex_catalog(
                     year: item.year.map(|y| y.to_string()),
                     tmdb_id,
                     imdb_id,
+                    poster_path: item.thumb.filter(|t| !t.is_empty()),
+                    web_url,
                 });
             }
             start += size;
@@ -505,6 +579,7 @@ fn match_jellyfin_item(
                 title: item.name.clone().unwrap_or_else(|| "Unknown".into()),
                 matched_by: "imdb".into(),
                 external_id: Some(imdb.to_string()),
+                web_url: None,
             });
         }
     }
@@ -514,6 +589,7 @@ fn match_jellyfin_item(
             title: item.name.clone().unwrap_or_else(|| "Unknown".into()),
             matched_by: "tmdb".into(),
             external_id: Some(tmdb_id.to_string()),
+            web_url: None,
         });
     }
     None
@@ -596,6 +672,7 @@ async fn plex_guid_search(
             title: item.title.clone().unwrap_or_else(|| "Unknown".into()),
             matched_by: matched_by.into(),
             external_id: Some(external_id.into()),
+            web_url: None,
         }));
     }
     Ok(None)
@@ -668,6 +745,7 @@ fn match_plex_item(
                 title: item.title.clone().unwrap_or_else(|| "Unknown".into()),
                 matched_by: "imdb".into(),
                 external_id: Some(imdb.to_string()),
+                web_url: None,
             });
         }
     }
@@ -681,6 +759,7 @@ fn match_plex_item(
             title: item.title.clone().unwrap_or_else(|| "Unknown".into()),
             matched_by: "tmdb".into(),
             external_id: Some(tmdb),
+            web_url: None,
         });
     }
     None
@@ -730,6 +809,10 @@ struct JellyfinItem {
     production_year: Option<i32>,
     #[serde(rename = "ProviderIds")]
     provider_ids: Option<std::collections::HashMap<String, String>>,
+    #[serde(rename = "ImageTags")]
+    image_tags: Option<std::collections::HashMap<String, String>>,
+    #[serde(rename = "ServerId")]
+    server_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -746,6 +829,8 @@ struct PlexMediaContainer {
     directory: Option<Vec<PlexSection>>,
     #[serde(rename = "totalSize")]
     total_size: Option<i32>,
+    #[serde(rename = "machineIdentifier")]
+    machine_identifier: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -766,6 +851,8 @@ struct PlexMetadata {
     key: Option<String>,
     #[serde(rename = "year")]
     year: Option<i32>,
+    #[serde(rename = "thumb")]
+    thumb: Option<String>,
     #[serde(rename = "guid")]
     guid: Option<String>,
     #[serde(rename = "Guid")]

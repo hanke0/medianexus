@@ -104,6 +104,9 @@ export function MediaDetailPage() {
   const backdrop = item.poster_url;
   const inLibrary = libraryQuery.data?.found === true;
   const libraryMatches = libraryQuery.data?.matches ?? [];
+  const serverLinks = libraryMatches.filter(
+    (m, i) => m.web_url && libraryMatches.findIndex((o) => o.web_url && o.source === m.source) === i,
+  );
   const tracks = existingTrackQuery.data ?? [];
   const alreadyTracked = mediaType === "movie" && tracks.length > 0;
   const seasons = item.seasons ?? [];
@@ -155,6 +158,21 @@ export function MediaDetailPage() {
                   </li>
                 ))}
               </ul>
+              {serverLinks.length > 0 && (
+                <div className={styles.actions}>
+                  {serverLinks.map((m) => (
+                    <a
+                      key={m.source}
+                      href={m.web_url ?? undefined}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn ghost"
+                    >
+                      在 {m.source === "plex" ? "Plex" : "Jellyfin"} 中查看
+                    </a>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

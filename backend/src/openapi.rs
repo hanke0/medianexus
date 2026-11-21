@@ -1,8 +1,7 @@
 use crate::api::handlers;
 use crate::domain::connection_test::ConnectionTestResult;
-use crate::domain::maintenance::{
-    LibraryItemRow, MaintenanceJob, MaintenanceRunResult, MaintenanceToolDto,
-};
+use crate::domain::library::{LibraryEntry, LibraryPage, LibrarySource};
+use crate::domain::maintenance::{MaintenanceJob, MaintenanceRunResult, MaintenanceToolDto};
 use crate::domain::settings::IntegrationSettings;
 use crate::domain::track::{CreateTrackRequest, Track};
 use crate::error::ApiErrorBody;
@@ -43,7 +42,8 @@ use utoipa::{Modify, OpenApi};
         handlers::maintenance::list_tools,
         handlers::maintenance::run_tool,
         handlers::maintenance::list_jobs,
-        handlers::maintenance::list_library_items,
+        handlers::library::list_items,
+        handlers::library::poster,
     ),
     components(schemas(
         ApiErrorBody,
@@ -69,7 +69,9 @@ use utoipa::{Modify, OpenApi};
         MaintenanceRunResult,
         MaintenanceJob,
         handlers::maintenance::RunToolRequest,
-        LibraryItemRow,
+        LibraryPage,
+        LibraryEntry,
+        LibrarySource,
     )),
     modifiers(&SecurityAddon),
     tags(
@@ -80,6 +82,7 @@ use utoipa::{Modify, OpenApi};
         (name = "Tracks"),
         (name = "Settings"),
         (name = "Maintenance"),
+        (name = "Library"),
     ),
     servers((url = "/api"))
 )]

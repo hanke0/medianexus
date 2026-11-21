@@ -1,9 +1,9 @@
 use crate::api::middleware::auth::AuthContext;
-use crate::domain::maintenance::{self, LibraryItemRow, MaintenanceJob, MaintenanceToolDto};
+use crate::domain::maintenance::{self, MaintenanceJob, MaintenanceToolDto};
 use crate::error::{ApiErrorBody, AppResult};
 use crate::state::AppState;
 use axum::{
-    extract::{Query, State},
+    extract::State,
     http::StatusCode,
     Extension, Json,
 };
@@ -13,20 +13,6 @@ use utoipa::ToSchema;
 #[derive(Deserialize, ToSchema)]
 pub struct RunToolRequest {
     pub tool: String,
-}
-
-#[derive(Deserialize)]
-pub struct LibraryItemsQuery {
-    pub media_type: Option<String>,
-    pub source: Option<String>,
-    #[serde(default = "default_limit")]
-    pub limit: i64,
-    #[serde(default)]
-    pub offset: i64,
-}
-
-fn default_limit() -> i64 {
-    50
 }
 
 #[utoipa::path(
@@ -77,35 +63,4 @@ pub async fn list_jobs(
     Extension(AuthContext(user)): Extension<AuthContext>,
 ) -> AppResult<Json<Vec<MaintenanceJob>>> {
     Ok(Json(maintenance::list_jobs(&state, &user)?))
-}
-
-#[utoipa::path(
-    get,
-    path = "/maintenance/library-items",
-    tag = "Maintenance",
-    params(
-        ("media_type" = Option<String>, Query, description = "movie | tv"),
-        ("source" = Option<String>, Query, description = "plex | jellyfin"),
-        ("limit" = Option<i64>, Query, description = "page size"),
-        ("offset" = Option<i64>, Query, description = "offset")
-    ),
-    responses((status = 200, body = [LibraryItemRow])),
-    security(("bearer_auth" = []))
-)]
-pub async fn list_library_items(
-    State(state): State<AppState>,
-    Extension(AuthContext(user)): Extension<AuthContext>,
-    Query(q): Query<LibraryItemsQuery>,
-) -> AppResult<Json<Vec<LibraryItemRow>>> {
-    Ok(Json(
-        maintenance::list_library_items(
-            &state,
-            &user,
-            q.media_type.as_deref(),
-            q.source.as_deref(),
-            q.limit,
-            q.offset,
-        )
-        .await?,
-    ))
 }
